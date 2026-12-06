@@ -1,15 +1,39 @@
 import { chromium } from "playwright";
-import { createClient } from "@supabase/supabase-js";
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_KEY;
 const DEEPSEEK_KEY = process.env.DEEPSEEK_KEY;
 const MAX_ITEMS = 8;
 
-const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
-
 const todayCN = () =>
   new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+
+async function sbGet(path) {
+  const r = await fetch(SUPABASE_URL + path, {
+    headers: {
+      apikey: SUPABASE_KEY,
+      Authorization: "Bearer " + SUPABASE_KEY
+    }
+  });
+  if (!r.ok) throw new Error("Supabase GET " + r.status);
+  return r.json();
+}
+
+async function sbInsert(rows) {
+  const r = await fetch(SUPABASE_URL + "/rest/v1/zhihu_hot", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      apikey: SUPABASE_KEY,
+      Authorization: "Bearer " + SUPABASE_KEY,
+      Prefer: "return=minimal"
+    },
+    body: JSON.stringify(rows)
+  });
+  if (!r.ok) {
+    throw new Error("Supabase POST " + r.status + " " + (await r.text()).slice(0, 200));
+  }
+}
 
 async function scrape() {
   const browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] });
@@ -127,13 +151,9 @@ async function main() {
   const rows = [];
 
   for (const it of all.slice(0, MAX_ITEMS)) {
-    const { data: dup } = await supabase
-      .from("zhihu_hot")
-      .select("id")
-      .eq("batch_date", batch)
-      .eq("url", it.url)
-      .limit(1);
-
+    const dup = await sbGet(
+      `/rest/v1/zhihu_hot?select=id&batch_date=eq.${batch}&url=eq.${encodeURIComponent(it.url)}`
+    );
     if (dup && dup.length) continue;
 
     try {
@@ -159,11 +179,7 @@ async function main() {
     return;
   }
 
-  const { error } = await supabase.from("zhihu_hot").insert(rows);
-  if (error) {
-    console.log("insert error:", error.message);
-    process.exit(1);
-  }
+  await sbInsert(rows);
   console.log("inserted:", rows.length);
 }
 
